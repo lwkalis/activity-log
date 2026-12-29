@@ -1,0 +1,11 @@
+{
+  "name": "activity-log",
+  "owner": { "name": "lwkalis" },
+  "plugins": [
+    {
+      "name": "activity-log",
+      "source": "./",
+      "description": "A side panel that logs what Claude does, live: files, commands, failures and subagents."
+    }
+  ]
+}
