@@ -30,13 +30,15 @@ test('logs calls with counts, on every surface', async ($, on) => {
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...PANE, surface })
     for (const text of [
-      /^Read {2}src\/app\.ts$/,
-      /^Run {2}npm test$/,
-      /^Write {2}work\/out\.txt$/,
-      /^1 read$/,
-      /^1 edited$/,
-      /^1 run$/,
-      /^2 problems$/,
+      /^app\.ts {2}src$/,
+      /^npm test$/,
+      /^out\.txt {2}work$/,
+      /^Edited$/,
+      /^Problems$/,
+      /^2$/,
+      /^failed$/,
+      /^blocked$/,
+      /^None working$/,
       /^✓$/,
       /^✗$/,
       /^⊘$/,
@@ -62,7 +64,8 @@ test('filters, then clears', async ($, on) => {
 
   await ui.press({ key: 'clear' })
   expect(await ui.find({ type: 'Text', text: /Nothing yet/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^0 run$/ })).toBeDefined()
+  // Both totals were 1 before the clear.
+  expect(await ui.find({ type: 'Text', text: /^1$/ })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -104,8 +107,9 @@ test('shows subagents working, then finished, then cleared', async ($, on) => {
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...PANE, surface })
     for (const text of [
-      /^Subagents: 1 working$/,
-      /^Find the config \(Explore\)$/,
+      /^1 working$/,
+      /^Find the config$/,
+      /^Explore$/,
       /^Thinking$/,
     ]) {
       expect(await ui.find({ type: 'Text', text })).toBeDefined()
@@ -117,13 +121,13 @@ test('shows subagents working, then finished, then cleared', async ($, on) => {
   await clock.advance(1000)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(
-    await ui.find({ type: 'Text', text: /^Subagents: 0 working$/ }),
+    await ui.find({ type: 'Text', text: /^None working$/ }),
   ).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^✓$/ })).toBeDefined()
 
   // Cleared while the engine still lists it: it stays cleared.
   await ui.press({ key: 'clear' })
   await clock.advance(1000)
-  expect(await ui.find({ type: 'Text', text: /Subagents/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /Find the config/ })).toBeUndefined()
   await ui.unmount()
 })

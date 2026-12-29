@@ -86,6 +86,24 @@ const LOOK = {
   blocked: { mark: '⊘', color: 'error' },
 } as const
 
+const KIND_LOOK = {
+  read: { verb: 'Read', color: 'suggestion' },
+  edit: { verb: 'Edit', color: 'merged' },
+  command: { verb: 'Run', color: 'success' },
+  other: { verb: 'Tool', color: 'claude' },
+} as const
+
+/** What a row says: a file's name before its folder, a tool before its input. */
+const wordsOf = (entry: Entry): { main: string; extra: string } => {
+  if (entry.kind === 'other' || entry.detail === '') {
+    return { main: entry.label, extra: entry.detail }
+  }
+  if (entry.kind === 'command') return { main: entry.detail, extra: '' }
+  const parts = entry.detail.split('/')
+
+  return { main: parts.pop() ?? '', extra: parts.join('/') }
+}
+
 const AGENT_LOOK = {
   working: { mark: '●', color: 'warning' },
   idle: { mark: '○', color: 'inactive' },
@@ -233,24 +251,119 @@ export const register: Register = on => {
     const by = await read($, filter)
     const team = await read($, agents)
     const working = team.filter(one => one.state === 'working').length
+    const shown = now.entries.filter(entry => isShown(entry, by)).reverse()
     const doing = (id: string) => {
       const last = now.entries.filter(one => one.agentId === id).pop()
 
       return last ? `${last.label}  ${last.detail}`.trim() : 'Thinking'
     }
-    const shown = now.entries.filter(entry => isShown(entry, by)).reverse()
+    const stats = [
+      { label: 'Read', value: now.reads, color: KIND_LOOK.read.color },
+      { label: 'Edited', value: now.edits, color: KIND_LOOK.edit.color },
+      { label: 'Run', value: now.commands, color: KIND_LOOK.command.color },
+      {
+        label: 'Problems',
+        value: now.problems,
+        color: now.problems > 0 ? 'error' : 'inactive',
+      },
+    ]
 
     return (
       <Box flexDirection="column" gap={1}>
-        <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
-          <Text>{`${now.reads} read`}</Text>
-          <Text>{`${now.edits} edited`}</Text>
-          <Text>{`${now.commands} run`}</Text>
-          <Text color={now.problems > 0 ? 'error' : undefined}>
-            {`${now.problems} ${now.problems === 1 ? 'problem' : 'problems'}`}
-          </Text>
+        <Box flexDirection="row" flexWrap="wrap" gap={1}>
+          {stats.map(({ label, value, color }) => (
+            <Box
+              flexDirection="column"
+              flexGrow={1}
+              borderStyle="round"
+              borderColor="promptBorder"
+              paddingX={1}
+            >
+              <Text
+                size="title"
+                weight="semibold"
+                tabular
+                color={value > 0 ? color : 'inactive'}
+              >
+                {String(value)}
+              </Text>
+              <Text size="caption" dimColor>
+                {label}
+              </Text>
+            </Box>
+          ))}
         </Box>
-        <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+
+        <Box flexDirection="column" gap={working > 0 ? 1 : 0}>
+          <Box flexDirection="row" justifyContent="space-between">
+            <Text weight="semibold">Subagents</Text>
+            <Text
+              size="caption"
+              color={working > 0 ? 'warning' : 'inactive'}
+            >
+              {working > 0 ? `${working} working` : 'None working'}
+            </Text>
+          </Box>
+          {team.length === 0 && (
+            <Text size="footnote" dimColor>
+              They appear here when Claude starts one.
+            </Text>
+          )}
+          {team.map(agent => {
+            const look = AGENT_LOOK[agent.state]
+            const row = (
+              <Box flexDirection="row" gap={1}>
+                <Text color={look.color}>{look.mark}</Text>
+                <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                  <Text
+                    wrap="truncate-end"
+                    weight={agent.state === 'working' ? 'medium' : 'regular'}
+                  >
+                    {agent.description || 'Subagent'}
+                  </Text>
+                </Box>
+                <Text size="caption" dimColor tabular>
+                  {duration((agent.endedAt ?? Date.now()) - agent.startedAt)}
+                </Text>
+              </Box>
+            )
+            if (agent.state !== 'working') return row
+
+            return (
+              <Box
+                flexDirection="column"
+                borderStyle="round"
+                borderColor="warning"
+                paddingX={1}
+              >
+                {row}
+                <Box paddingLeft={2} flexDirection="column">
+                  <Text size="footnote" wrap="truncate-end">
+                    {doing(agent.id)}
+                  </Text>
+                  <Text size="caption" dimColor>
+                    {agent.type}
+                  </Text>
+                </Box>
+              </Box>
+            )
+          })}
+        </Box>
+
+        <Box flexDirection="row" justifyContent="space-between">
+          <Text weight="semibold">Activity</Text>
+          <Button
+            key="clear"
+            label="Clear"
+            plain
+            dimColor
+            onPress={async () => {
+              await update($, log, () => EMPTY)
+              await update($, agents, list => list.filter(isLive))
+            }}
+          />
+        </Box>
+        <Box flexDirection="row" flexWrap="wrap" gap={1}>
           {FILTERS.map(({ id, label }) => (
             <Button
               key={`filter-${id}`}
@@ -259,70 +372,50 @@ export const register: Register = on => {
               onPress={() => update($, filter, () => id)}
             />
           ))}
-          <Button
-            key="clear"
-            label="Clear"
-            dimColor
-            onPress={async () => {
-              await update($, log, () => EMPTY)
-              await update($, agents, list => list.filter(isLive))
-            }}
-          />
         </Box>
-        {team.length > 0 && (
-          <Box flexDirection="column">
-            <Text bold>{`Subagents: ${working} working`}</Text>
-            {team.map(agent => (
-              <Box flexDirection="column">
-                <Box flexDirection="row" gap={1}>
-                  <Text color={AGENT_LOOK[agent.state].color}>
-                    {AGENT_LOOK[agent.state].mark}
-                  </Text>
-                  <Box flexGrow={1} flexShrink={1}>
-                    <Text wrap="truncate-end">
-                      {`${agent.description || 'Subagent'} (${agent.type})`}
-                    </Text>
-                  </Box>
-                  <Text dimColor>
-                    {duration((agent.endedAt ?? Date.now()) - agent.startedAt)}
-                  </Text>
-                </Box>
-                {agent.state === 'working' && (
-                  <Box paddingLeft={2}>
-                    <Text dimColor wrap="truncate-end">
-                      {doing(agent.id)}
-                    </Text>
-                  </Box>
-                )}
-              </Box>
-            ))}
-          </Box>
-        )}
+
         <Box flexDirection="column" overflowY="scroll">
           {shown.length === 0 && (
-            <Text dimColor>
+            <Text size="footnote" dimColor>
               {now.entries.length === 0
                 ? 'Nothing yet. Claude’s actions will appear here.'
                 : 'Nothing matches this filter.'}
             </Text>
           )}
-          {shown.map(entry => (
-            <Box flexDirection="row" gap={1}>
-              <Text color={LOOK[entry.status].color}>
-                {LOOK[entry.status].mark}
-              </Text>
-              <Box flexGrow={1} flexShrink={1}>
-                <Text wrap="truncate-end">
-                  {entry.detail === ''
-                    ? entry.label
-                    : `${entry.label}  ${entry.detail}`}
+          {shown.map(entry => {
+            const { verb, color } = KIND_LOOK[entry.kind]
+            const { main, extra } = wordsOf(entry)
+
+            return (
+              <Box flexDirection="row" gap={1}>
+                <Text color={LOOK[entry.status].color}>
+                  {LOOK[entry.status].mark}
+                </Text>
+                <Box width={5} flexShrink={0}>
+                  <Text size="footnote" color={color}>
+                    {verb}
+                  </Text>
+                </Box>
+                <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                  <Text wrap="truncate-end">
+                    {main}
+                    {extra !== '' && <Text dimColor>{`  ${extra}`}</Text>}
+                  </Text>
+                </Box>
+                <Text
+                  size="caption"
+                  tabular
+                  color={isProblem(entry.status) ? 'error' : 'inactive'}
+                >
+                  {isProblem(entry.status)
+                    ? entry.status
+                    : entry.ms === undefined
+                      ? 'running'
+                      : duration(entry.ms)}
                 </Text>
               </Box>
-              <Text dimColor>
-                {entry.ms === undefined ? 'running' : duration(entry.ms)}
-              </Text>
-            </Box>
-          ))}
+            )
+          })}
         </Box>
       </Box>
     )
